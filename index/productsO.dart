@@ -1,0 +1,1141 @@
+import 'dart:convert';
+import 'package:database/index/ororama_all.dart';
+import 'package:database/index/ororama_drawer.dart';
+import 'package:database/index/ororama_home.dart';
+import 'package:database/index/ororamalist.dart';
+import 'package:database/index/products/biscuit.dart';
+import 'package:database/index/products/can.dart';
+import 'package:database/index/products/chocolate.dart';
+import 'package:database/index/products/cofee.dart';
+import 'package:database/index/products/diswashing.dart';
+import 'package:database/index/products/frozen.dart';
+import 'package:database/index/products/hair.dart';
+import 'package:database/index/products/noodles.dart';
+import 'package:database/index/products/oil.dart';
+import 'package:database/index/products/rice.dart';
+import 'package:database/index/products/wine.dart';
+import 'package:flutter/material.dart';
+import 'package:hive_flutter/hive_flutter.dart';
+import 'dart:io';
+import 'package:image_picker/image_picker.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:file_picker/file_picker.dart';
+
+class Productso extends StatefulWidget {
+  const Productso({super.key});
+
+  @override
+  _ProductsState createState() => _ProductsState();
+}
+
+class _ProductsState extends State<Productso> {
+  final Box _shoppingBox = Hive.box('shoppingL');
+  final Box _budgetBox = Hive.box('budgetB');
+  final Box _priceBox = Hive.box('priceB');
+  final Box productsBox = Hive.box('productB');
+
+  final TextEditingController _searchController = TextEditingController();
+  final TextEditingController _budgetController = TextEditingController();
+  bool _isSearchVisible = false;
+  double _budget = 0.0;
+  List<Map<String, dynamic>> _filteredProducts = [];
+  List<Map<String, dynamic>> products = [];
+
+  final List _listCategories = [
+    'All',
+    'Canned',
+    'Instant Noodles / Pasta',
+    'Cooking oil / Sauce',
+    'Coffee / Powdered milk',
+    'Chocolates / Candies',
+    'Biscuit / JunkFoods',
+    'Wines',
+    'Dishwashing',
+    'Rice / Sugar',
+    'Fresh meat / Frozen Goods',
+    'Hair care / Soaps',
+  ];
+  String? _selectedCategories;
+
+  @override
+  void initState() {
+    super.initState();
+    products =
+        productsBox.values
+            .map((item) => Map<String, dynamic>.from(item))
+            .toList();
+    _filteredProducts = List.from(products);
+    _searchController.addListener(_filterProducts);
+    _budgetController.addListener(_updateBudget);
+
+    _budget = _budgetBox.get('budget', defaultValue: 0.0);
+    _budgetController.text = _budget.toString();
+
+    _loadPricesFromHive();
+  }
+
+  void _loadPricesFromHive() {
+    for (var product in products) {
+      double? savedPrice = _priceBox.get(product["name"]);
+      if (savedPrice != null) {
+        product["price"] = savedPrice;
+      }
+    }
+    setState(() {
+      _filteredProducts = List.from(products);
+    });
+  }
+
+  void _filterProducts() {
+    final query = _searchController.text.toLowerCase();
+    setState(() {
+      _filteredProducts =
+          products.where((product) {
+            return product["name"].toLowerCase().contains(query);
+          }).toList();
+    });
+  }
+
+  void _updateBudget() {
+    final budgetText = _budgetController.text;
+    if (budgetText.isEmpty) {
+      setState(() {
+        _budget = 0.0;
+      });
+      return;
+    }
+
+    final budget = double.tryParse(budgetText);
+    if (budget == null) {
+      setState(() {
+        _budget = 0.0;
+      });
+      return;
+    }
+
+    setState(() {
+      _budget = budget;
+      _budgetBox.put('budget', _budget);
+    });
+  }
+
+  void _incrementQuantity(Map<String, dynamic> product) {
+    setState(() {
+      product['quantity'] = (product['quantity'] ?? 0) + 1;
+    });
+  }
+
+  void _resetQuantity(Map<String, dynamic> product) {
+    setState(() {
+      product['quantity'] = 0;
+    });
+  }
+
+  void _addToShoppingList(Map<String, dynamic> product) {
+    int quantity = product['quantity'] ?? 0;
+    if (quantity == 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Please add quantity before adding to Shopping List!'),
+          backgroundColor: Colors.red,
+          duration: Duration(seconds: 2),
+        ),
+      );
+      return;
+    }
+
+    List<Map<String, dynamic>> shoppingList =
+        (_shoppingBox.get('list', defaultValue: []) as List)
+            .map((item) => Map<String, dynamic>.from(item))
+            .toList();
+
+    int existingIndex = shoppingList.indexWhere(
+      (item) =>
+          item["name"] == product["name"] &&
+          item["flavor"] == product["flavor"],
+    );
+
+    double currentTotalPrice = shoppingList.fold(
+      0.0,
+      (sum, item) => sum + ((item["price"] as num) * (item["quantity"] as num)),
+    );
+    double potentialTotalPrice =
+        currentTotalPrice + ((product["price"] as num) * quantity);
+
+    if (potentialTotalPrice > _budget && _budget > 0) {
+      double excessAmount = potentialTotalPrice - _budget;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Adding this item exceeds your budget by ₱${excessAmount.toStringAsFixed(2)}!',
+          ),
+          backgroundColor: Colors.orange,
+          duration: Duration(seconds: 2),
+        ),
+      );
+      return;
+    }
+
+    if (existingIndex != -1) {
+      shoppingList[existingIndex]["quantity"] =
+          (shoppingList[existingIndex]["quantity"] as num) + quantity;
+    } else {
+      shoppingList.add({
+        "name": product["name"],
+        "flavor": product["flavor"] ?? "",
+        "image": product["image"],
+        "price": product["price"],
+        "quantity": quantity,
+      });
+    }
+
+    _shoppingBox.put('list', shoppingList);
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('${product["name"]} added to Shopping List!'),
+        backgroundColor: Colors.green,
+        duration: Duration(seconds: 2),
+      ),
+    );
+
+    _resetQuantity(product);
+  }
+
+  void _decrementQuantity(Map<String, dynamic> product) {
+    setState(() {
+      if ((product['quantity'] ?? 0) > 0) {
+        product['quantity'] = (product['quantity'] as int) - 1;
+      }
+    });
+  }
+
+  void _toggleSearchVisibility() {
+    setState(() {
+      _isSearchVisible = !_isSearchVisible;
+    });
+  }
+
+  void _editPrice(Map<String, dynamic> product) async {
+    final newPrice = await showDialog<double>(
+      context: context,
+      builder: (context) {
+        final priceController = TextEditingController(
+          text: product["price"].toString(),
+        );
+        return AlertDialog(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(15),
+          ),
+          title: Text('Edit Price', style: TextStyle(color: Colors.blueAccent)),
+          content: TextField(
+            controller: priceController,
+            keyboardType: TextInputType.number,
+            decoration: InputDecoration(
+              labelText: 'New Price',
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(8),
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: Text('Cancel', style: TextStyle(color: Colors.blueAccent)),
+            ),
+            TextButton(
+              onPressed: () {
+                final newPrice = double.tryParse(priceController.text);
+                if (newPrice != null) Navigator.of(context).pop(newPrice);
+              },
+              child: Text('Save', style: TextStyle(color: Colors.blueAccent)),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (newPrice != null) {
+      setState(() {
+        product["price"] = newPrice;
+        _priceBox.put(product["name"], newPrice);
+        productsBox.put(
+          productsBox.keys.toList()[products.indexOf(product)],
+          product,
+        );
+      });
+    }
+  }
+
+  void _editProductDetails(Map<String, dynamic> product) async {
+    final newDetails = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (context) {
+        final nameController = TextEditingController(text: product["name"]);
+        final flavorController = TextEditingController(
+          text: product["flavor"] ?? "",
+        );
+        final priceController = TextEditingController(
+          text: product["price"].toString(),
+        );
+
+        return AlertDialog(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(15),
+          ),
+          title: Text(
+            'Edit Product Details',
+            style: TextStyle(color: Colors.blueAccent),
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: nameController,
+                decoration: InputDecoration(
+                  labelText: 'Product Name',
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                ),
+              ),
+              SizedBox(height: 10),
+              TextField(
+                controller: flavorController,
+                decoration: InputDecoration(
+                  labelText: 'Flavor',
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                ),
+              ),
+              SizedBox(height: 10),
+              TextField(
+                controller: priceController,
+                keyboardType: TextInputType.number,
+                decoration: InputDecoration(
+                  labelText: 'Price',
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: Text('Cancel', style: TextStyle(color: Colors.blueAccent)),
+            ),
+            TextButton(
+              onPressed: () {
+                final newName = nameController.text;
+                final newFlavor = flavorController.text;
+                final newPrice = double.tryParse(priceController.text);
+
+                if (newName.isNotEmpty && newPrice != null) {
+                  Navigator.of(context).pop({
+                    "name": newName,
+                    "flavor": newFlavor,
+                    "image": product["image"],
+                    "price": newPrice,
+                  });
+                }
+              },
+              child: Text('Save', style: TextStyle(color: Colors.blueAccent)),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (newDetails != null) {
+      setState(() {
+        product["name"] = newDetails["name"];
+        product["flavor"] = newDetails["flavor"];
+        product["image"] = newDetails["image"];
+        product["price"] = newDetails["price"];
+        _priceBox.put(product["name"], newDetails["price"]);
+        productsBox.put(
+          productsBox.keys.toList()[products.indexOf(product)],
+          product,
+        );
+      });
+    }
+  }
+
+  void _deleteProduct(Map<String, dynamic> product) async {
+    final confirmDelete = await showDialog<bool>(
+      context: context,
+      builder:
+          (context) => AlertDialog(
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(15),
+            ),
+            title: Text(
+              'Delete Product',
+              style: TextStyle(color: Colors.blueAccent),
+            ),
+            content: Text(
+              'Are you sure you want to delete "${product["name"]}"?',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(context).pop(false),
+                child: Text(
+                  'Cancel',
+                  style: TextStyle(color: Colors.blueAccent),
+                ),
+              ),
+              TextButton(
+                onPressed: () => Navigator.of(context).pop(true),
+                child: Text('Delete', style: TextStyle(color: Colors.red)),
+              ),
+            ],
+          ),
+    );
+
+    if (confirmDelete == true) {
+      setState(() {
+        int index = products.indexOf(product);
+        productsBox.deleteAt(index);
+        products =
+            productsBox.values
+                .map((item) => Map<String, dynamic>.from(item))
+                .toList();
+        _filteredProducts = List.from(products);
+        _priceBox.delete(product["name"]);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('${product["name"]} has been deleted'),
+            backgroundColor: Colors.red,
+            duration: Duration(seconds: 2),
+          ),
+        );
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        centerTitle: true,
+        elevation: 8,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(bottom: Radius.circular(20)),
+        ),
+        title: AnimatedOpacity(
+          opacity: _isSearchVisible ? 1.0 : 0.0,
+          duration: const Duration(milliseconds: 500),
+          child: Visibility(
+            visible: _isSearchVisible,
+            child: SizedBox(
+              height: 40,
+              child: TextField(
+                controller: _searchController,
+                decoration: InputDecoration(
+                  hintText: 'Discover deals and products...',
+                  hintStyle: const TextStyle(color: Colors.grey),
+                  prefixIcon: const Icon(
+                    Icons.search,
+                    color: Colors.blueAccent,
+                  ),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(20),
+                    borderSide: BorderSide.none,
+                  ),
+                  filled: true,
+                  fillColor: Colors.grey[200],
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(20),
+                    borderSide: const BorderSide(
+                      color: Colors.blueAccent,
+                      width: 3,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        actions: [
+          Padding(
+            padding: const EdgeInsets.all(10.0),
+            child: IconButton(
+              icon: Icon(Icons.search, size: 30, color: Colors.white),
+              onPressed: _toggleSearchVisibility,
+            ),
+          ),
+        ],
+        backgroundColor: Colors.blue[700],
+      ),
+      drawer: darwerOrorama(context),
+      bottomNavigationBar: BottomNavigationBar(
+        selectedItemColor: Colors.white,
+        unselectedItemColor: Colors.white.withOpacity(0.7),
+        backgroundColor: Colors.blue[700],
+        elevation: 8,
+        items: [
+          BottomNavigationBarItem(
+            icon: IconButton(
+              onPressed:
+                  () => Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (context) => OroramaHome()),
+                  ),
+              icon: const Icon(Icons.store_mall_directory, size: 25),
+            ),
+            label: "Mall",
+          ),
+          BottomNavigationBarItem(
+            icon: IconButton(
+              onPressed: () {},
+              icon: const Icon(
+                Icons.search_rounded,
+                size: 40,
+                color: Color.fromARGB(255, 96, 97, 96),
+              ),
+            ),
+            label: "Search",
+          ),
+          BottomNavigationBarItem(
+            icon: IconButton(
+              onPressed:
+                  () => Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (context) => Ororamalist()),
+                  ),
+              icon: const Icon(Icons.list_alt, size: 25),
+            ),
+            label: "List",
+          ),
+        ],
+        onTap: (index) {
+          if (index == 2) {
+            Navigator.push(
+              context,
+              MaterialPageRoute(builder: (context) => Ororamalist()),
+            );
+          }
+        },
+      ),
+      body: Container(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [Colors.blue.shade50, Colors.white],
+          ),
+        ),
+        child: Column(
+          children: [
+            SizedBox(height: 16),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    "Categories",
+                    style: TextStyle(
+                      color: Colors.blueAccent,
+                      fontSize: 28,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  Text(
+                    "Budget: ₱${_budget.toStringAsFixed(2)}",
+                    style: TextStyle(
+                      color: Colors.blueAccent,
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            SizedBox(height: 10),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Container(
+                padding: EdgeInsets.symmetric(horizontal: 12),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(12),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.grey.withOpacity(0.2),
+                      spreadRadius: 2,
+                      blurRadius: 5,
+                      offset: Offset(0, 3),
+                    ),
+                  ],
+                ),
+                child: DropdownButton<String>(
+                  value: _selectedCategories,
+                  hint: Text(
+                    "Select Category",
+                    style: TextStyle(color: Colors.grey),
+                  ),
+                  isExpanded: true,
+                  underline: Container(),
+                  icon: Icon(Icons.arrow_drop_down, color: Colors.blueAccent),
+                  items:
+                      _listCategories.map((mall) {
+                        return DropdownMenuItem<String>(
+                          value: mall,
+                          child: Text(
+                            mall,
+                            style: TextStyle(color: Colors.blueAccent),
+                          ),
+                        );
+                      }).toList(),
+                  onChanged: (value) {
+                    setState(() {
+                      _selectedCategories = value;
+                      if (_selectedCategories == 'All') {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (context) => OroramaAll()),
+                        );
+                      } else if (_selectedCategories == 'Canned') {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (context) => Can()),
+                        );
+                      } else if (_selectedCategories ==
+                          'Instant Noodles / Pasta') {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (context) => Noodles()),
+                        );
+                      } else if (_selectedCategories == 'Cooking oil / Sauce') {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (context) => Oil()),
+                        );
+                      } else if (_selectedCategories ==
+                          'Coffee / Powdered milk') {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (context) => coffe()),
+                        );
+                      } else if (_selectedCategories ==
+                          'Chocolates / Candies') {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (context) => Chocolate()),
+                        );
+                      } else if (_selectedCategories == 'Biscuit / JunkFoods') {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (context) => Biscuit()),
+                        );
+                      } else if (_selectedCategories == 'Wines') {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (context) => Wine()),
+                        );
+                      } else if (_selectedCategories == 'Dishwashing') {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (context) => Diswashing()),
+                        );
+                      } else if (_selectedCategories == 'Rice / Sugar') {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (context) => Rice()),
+                        );
+                      } else if (_selectedCategories ==
+                          'Fresh meat / Frozen Goods') {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (context) => Frozen()),
+                        );
+                      } else if (_selectedCategories == 'Hair care / Soaps') {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (context) => Hair()),
+                        );
+                      }
+                    });
+                  },
+                ),
+              ),
+            ),
+            SizedBox(height: 16),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: TextField(
+                controller: _budgetController,
+                keyboardType: TextInputType.number,
+                decoration: InputDecoration(
+                  labelText: "Enter Budget",
+                  hintText: "e.g., 1000",
+                  hintStyle: TextStyle(color: Colors.grey),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: BorderSide(color: Colors.blueAccent, width: 2),
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: BorderSide(color: Colors.blue.withOpacity(0.5)),
+                  ),
+                  prefixIcon: Icon(
+                    Icons.attach_money,
+                    color: Colors.blueAccent,
+                  ),
+                  labelStyle: TextStyle(color: Colors.blueAccent),
+                  filled: true,
+                  fillColor: Colors.white,
+                  contentPadding: EdgeInsets.symmetric(
+                    vertical: 15,
+                    horizontal: 20,
+                  ),
+                ),
+                style: TextStyle(fontSize: 18, color: Colors.black),
+              ),
+            ),
+            SizedBox(height: 16),
+            ValueListenableBuilder(
+              valueListenable: productsBox.listenable(),
+              builder: (context, Box box, _) {
+                if (box.isEmpty) {
+                  return Expanded(
+                    child: Center(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(
+                            Icons.inventory_2_outlined,
+                            size: 80,
+                            color: Colors.grey.shade400,
+                          ),
+                          SizedBox(height: 10),
+                          Text(
+                            'No products added yet!',
+                            style: TextStyle(
+                              fontSize: 18,
+                              color: Colors.grey.shade600,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                }
+                return Expanded(
+                  child: GridView.builder(
+                    padding: EdgeInsets.all(16),
+                    itemCount: _filteredProducts.length,
+                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: 2,
+                      crossAxisSpacing: 16,
+                      mainAxisSpacing: 16,
+                      childAspectRatio: 0.55,
+                    ),
+                    itemBuilder: (context, index) {
+                      Map<String, dynamic> product = _filteredProducts[index];
+                      return _buildProductCard(product);
+                    },
+                  ),
+                );
+              },
+            ),
+          ],
+        ),
+      ),
+      floatingActionButton: Column(
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: [
+          FloatingActionButton(
+            backgroundColor: Colors.white,
+            heroTag: "searchButton",
+            onPressed: _toggleSearchVisibility,
+            elevation: 4,
+            child: Icon(Icons.search, color: Colors.blueAccent, size: 28),
+          ),
+          SizedBox(height: 16),
+          FloatingActionButton(
+            backgroundColor: Colors.white,
+            heroTag: "addButton",
+            onPressed: _pickImage,
+            elevation: 4,
+            child: Icon(Icons.add, color: Colors.blueAccent, size: 28),
+          ),
+          SizedBox(height: 20),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildProductCard(Map<String, dynamic> product) {
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(15),
+        border: Border.all(color: Colors.blue.withOpacity(0.2), width: 1),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.grey.withOpacity(0.2),
+            blurRadius: 8,
+            spreadRadius: 2,
+            offset: Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.vertical(top: Radius.circular(15)),
+            child:
+                product['image'].startsWith('data:image')
+                    ? Image.memory(
+                      base64Decode(product['image'].split(',').last),
+                      height: 120,
+                      width: double.infinity,
+                      fit: BoxFit.cover,
+                      frameBuilder: (_, child, frame, __) {
+                        return frame == null
+                            ? CircularProgressIndicator()
+                            : child;
+                      },
+                    )
+                    : Image.file(
+                      File(product['image']),
+                      height: 120,
+                      width: double.infinity,
+                      fit: BoxFit.cover,
+                      frameBuilder: (_, child, frame, __) {
+                        return frame == null
+                            ? CircularProgressIndicator()
+                            : child;
+                      },
+                    ),
+          ),
+          Padding(
+            padding: EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  product['name'] ?? 'Unknown',
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.blue[900],
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                SizedBox(height: 4),
+                Text(
+                  product['flavor'] ?? 'No Flavor',
+                  style: TextStyle(fontSize: 14, color: Colors.grey[600]),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                SizedBox(height: 8),
+                Text(
+                  '₱${(product['price'] ?? 0).toStringAsFixed(2)}',
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.blueAccent,
+                  ),
+                ),
+                SizedBox(height: 8),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      "Qty: ${product['quantity'] ?? '0'}",
+                      style: TextStyle(fontSize: 14, color: Colors.grey[700]),
+                    ),
+                    Row(
+                      children: [
+                        IconButton(
+                          onPressed: () => _decrementQuantity(product),
+                          icon: Icon(
+                            Icons.remove_circle_outline,
+                            color: Colors.blueAccent,
+                            size: 24,
+                          ),
+                          padding: EdgeInsets.zero,
+                          constraints: BoxConstraints(),
+                        ),
+                        IconButton(
+                          onPressed: () => _incrementQuantity(product),
+                          icon: Icon(
+                            Icons.add_circle_outline,
+                            color: Colors.blueAccent,
+                            size: 24,
+                          ),
+                          padding: EdgeInsets.zero,
+                          constraints: BoxConstraints(),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+                SizedBox(height: 10),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    ElevatedButton.icon(
+                      onPressed: () => _addToShoppingList(product),
+                      icon: Icon(
+                        Icons.add_shopping_cart,
+                        color: Colors.white,
+                        size: 18,
+                      ),
+                      label: Text(
+                        "Add",
+                        style: TextStyle(color: Colors.white, fontSize: 14),
+                      ),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.blueAccent,
+                        padding: EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 6,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        elevation: 2,
+                      ),
+                    ),
+                    Row(
+                      children: [
+                        IconButton(
+                          onPressed: () => _editProductDetails(product),
+                          icon: Icon(
+                            Icons.edit,
+                            color: Colors.blueAccent,
+                            size: 24,
+                          ),
+                          padding: EdgeInsets.zero,
+                          constraints: BoxConstraints(),
+                        ),
+                        IconButton(
+                          onPressed: () => _deleteProduct(product),
+                          icon: Icon(
+                            Icons.delete_outline,
+                            color: Colors.red,
+                            size: 24,
+                          ),
+                          padding: EdgeInsets.zero,
+                          constraints: BoxConstraints(),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _pickImage() async {
+    try {
+      final newProduct = await showDialog<Map<String, dynamic>>(
+        context: context,
+        builder: (context) {
+          final nameController = TextEditingController();
+          final flavorController = TextEditingController();
+          final priceController = TextEditingController();
+          File? imageFile;
+          String? imageBase64;
+
+          return StatefulBuilder(
+            builder: (context, setState) {
+              return AlertDialog(
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(15),
+                ),
+                title: Text(
+                  'Add New Product',
+                  style: TextStyle(color: Colors.blueAccent),
+                ),
+                content: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      TextField(
+                        controller: nameController,
+                        decoration: InputDecoration(
+                          labelText: 'Product Name',
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                        ),
+                      ),
+                      SizedBox(height: 10),
+                      TextField(
+                        controller: flavorController,
+                        decoration: InputDecoration(
+                          labelText: 'Flavor',
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                        ),
+                      ),
+                      SizedBox(height: 10),
+                      TextField(
+                        controller: priceController,
+                        keyboardType: TextInputType.number,
+                        decoration: InputDecoration(
+                          labelText: 'Price',
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                        ),
+                      ),
+                      SizedBox(height: 16),
+                      ElevatedButton(
+                        onPressed: () async {
+                          if (kIsWeb) {
+                            FilePickerResult? result = await FilePicker.platform
+                                .pickFiles(
+                                  type: FileType.image,
+                                  withData: true,
+                                );
+                            if (result != null &&
+                                result.files.single.bytes != null) {
+                              imageBase64 = base64Encode(
+                                result.files.single.bytes!,
+                              );
+                              setState(() {});
+                            }
+                          } else {
+                            final returnedImage = await ImagePicker().pickImage(
+                              source: ImageSource.gallery,
+                            );
+                            if (returnedImage != null) {
+                              imageFile = File(returnedImage.path);
+                              setState(() {});
+                            }
+                          }
+                        },
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: Colors.blueAccent,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          padding: EdgeInsets.symmetric(
+                            horizontal: 20,
+                            vertical: 12,
+                          ),
+                        ),
+                        child: Text(
+                          'Pick Image',
+                          style: TextStyle(color: Colors.white),
+                        ),
+                      ),
+                      SizedBox(height: 16),
+                      if (imageFile != null)
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(8),
+                          child: Image.file(
+                            imageFile!,
+                            height: 100,
+                            width: 100,
+                            fit: BoxFit.cover,
+                          ),
+                        ),
+                      if (imageBase64 != null)
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(8),
+                          child: Image.memory(
+                            base64Decode(imageBase64!),
+                            height: 100,
+                            width: 100,
+                            fit: BoxFit.cover,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                    child: Text(
+                      'Cancel',
+                      style: TextStyle(color: Colors.blueAccent),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () {
+                      final price = double.tryParse(priceController.text);
+                      if (nameController.text.isNotEmpty &&
+                          priceController.text.isNotEmpty &&
+                          price != null &&
+                          (imageFile != null || imageBase64 != null)) {
+                        Navigator.of(context).pop({
+                          'name': nameController.text,
+                          'flavor': flavorController.text,
+                          'price': price,
+                          'image':
+                              kIsWeb
+                                  ? 'data:image/png;base64,$imageBase64'
+                                  : imageFile!.path,
+                          'quantity': 0,
+                        });
+                      } else {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text('Please fill all required fields'),
+                            backgroundColor: Colors.red,
+                          ),
+                        );
+                      }
+                    },
+                    child: Text(
+                      'Add Product',
+                      style: TextStyle(color: Colors.blueAccent),
+                    ),
+                  ),
+                ],
+              );
+            },
+          );
+        },
+      );
+
+      if (newProduct != null) {
+        await productsBox.add(newProduct);
+        setState(() {
+          products =
+              productsBox.values
+                  .map((item) => Map<String, dynamic>.from(item))
+                  .toList();
+          _filteredProducts = List.from(products);
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                '${newProduct["name"]} has been added successfully!',
+              ),
+              backgroundColor: Colors.green,
+              duration: Duration(seconds: 2),
+            ),
+          );
+        });
+      }
+    } catch (e) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Error adding product: $e'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    }
+  }
+}
